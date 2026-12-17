@@ -5,7 +5,7 @@ profile/*
 outputs/
 db/*.sqlite
 .env
-sources.yaml
+sources*.yaml
 *.pdf
 .DS_Store
 dashboard/frontend/node_modules/
@@ -222,3 +222,8 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# vite
+dashboard/frontend/.vite
+
+#sources
