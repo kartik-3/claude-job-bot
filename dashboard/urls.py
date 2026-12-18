@@ -9,6 +9,7 @@ urlpatterns = [
     path("api/tasks/", views.tasks_list),
     path("api/tasks/discover/", views.task_discover),
     path("api/tasks/evaluate/", views.task_evaluate),
+    path("api/tasks/regate/", views.task_regate),
     path("api/tasks/tailor/", views.task_tailor),
     path("api/tasks/apply/", views.task_apply),
     path("api/tasks/<str:task_id>/", views.task_detail),

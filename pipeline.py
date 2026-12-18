@@ -63,6 +63,30 @@ class EvaluateResult(BaseModel):
         )
 
 
+class RegateResult(BaseModel):
+    checked: int = 0
+    failing: int = 0  # jobs in a re-gateable status that fail the current filters
+    updated: int = 0  # rows actually changed (always 0 on a dry run)
+    by_status: dict[str, int] = {}  # failing jobs, keyed by their status before the change
+    left_alone: int = 0  # fail the filters but already progressed (tailored, applied, ...)
+    apply: bool = False
+    backup_path: str | None = None
+    cancelled: bool = False
+
+    def summary(self) -> str:
+        parts = ", ".join(f"{n} {s}" for s, n in sorted(self.by_status.items())) or "none"
+        text = f"{self.failing} of {self.checked} jobs fail the current filters ({parts})"
+        if self.left_alone:
+            text += f"; {self.left_alone} further job(s) already past evaluation were left alone"
+        if self.apply:
+            text += f". Marked {self.updated} should_not_apply; backup: {self.backup_path}"
+        elif self.failing:
+            text += ". Dry run — nothing changed (run with --apply to mark them should_not_apply)"
+        if self.cancelled:
+            text += " (cancelled early)"
+        return text
+
+
 class TailorResult(BaseModel):
     tailored: int
     failed: int
@@ -251,6 +275,75 @@ def run_discover(
     return result
 
 
+# Statuses whose location/seniority verdict can be re-decided. Jobs further along
+# (tailored, applied, referral stages, needs_manual, ...) reflect your own progress.
+REGATE_STATUSES = ("new", "evaluated", "should_apply", "should_not_apply", "error")
+_GATED_NOTE_PREFIXES = ("hard gate:", "filtered at discover:")
+
+
+def _already_gated(job: dict) -> bool:
+    """True for rows a previous gate pass already rejected, so re-running is a no-op."""
+    return job["status"] == "should_not_apply" and (job.get("notes") or "").startswith(
+        _GATED_NOTE_PREFIXES
+    )
+
+
+def run_regate(apply: bool = False, should_stop: StopCheck | None = None) -> RegateResult:
+    """Re-apply the current hard filters to jobs already in the DB.
+
+    Dry run by default. With ``apply=True`` the DB is backed up first, then every
+    job in REGATE_STATUSES that fails the gate becomes should_not_apply with the
+    reason in notes — the same shape evaluate gives gate rejections.
+    """
+    from db import backup_db, get_connection, init_db, update_job_evaluation
+    from evaluator.evaluate import load_preferences
+
+    init_db()
+    preflight_regate()
+    prefs = load_preferences(PREFS_PATH)
+
+    with get_connection() as conn:
+        jobs = [dict(r) for r in conn.execute("SELECT * FROM jobs")]
+
+    result = RegateResult(apply=apply, checked=len(jobs))
+    to_change: list[tuple[dict, str]] = []
+    for job in jobs:
+        if should_stop and should_stop():
+            result.cancelled = True
+            return result
+        passes, reason = _apply_filter(job, prefs)
+        if passes:
+            continue
+        if job["status"] not in REGATE_STATUSES:
+            result.left_alone += 1
+            continue
+        if _already_gated(job):
+            continue
+        to_change.append((job, reason))
+        result.by_status[job["status"]] = result.by_status.get(job["status"], 0) + 1
+
+    result.failing = len(to_change)
+    for job, reason in to_change:
+        logger.info("  regate  %s — %s [%s]", job["company"], job["title"], reason)
+
+    if apply and to_change:
+        result.backup_path = str(backup_db())
+        logger.info("Backed up database to %s", result.backup_path)
+        for job, reason in to_change:
+            if should_stop and should_stop():
+                result.cancelled = True
+                break
+            update_job_evaluation(
+                job["id"],
+                fit_score=None,
+                status="should_not_apply",
+                evaluation_json=json.dumps({"hard_gate_reason": reason}),
+                notes=f"hard gate: {reason}",
+            )
+            result.updated += 1
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Evaluate / tailor / apply
 # ---------------------------------------------------------------------------
@@ -258,6 +351,10 @@ def run_discover(
 def _require(path: Path, template_hint: str) -> None:
     if not path.exists():
         raise PipelineError(f"Missing {path} — copy from {template_hint}")
+
+
+def preflight_regate() -> None:
+    _require(PREFS_PATH, "profile_templates/preferences.example.yaml")
 
 
 def preflight_evaluate() -> None:

@@ -150,3 +150,97 @@ class TestStatusReportClear:
         assert pipeline.clear_jobs() == 1
         assert count_jobs() == 0
         assert pipeline.clear_jobs() == 0
+
+
+class TestRegate:
+    PREFS = (
+        "target_roles: []\n"
+        "locations: [India, Remote]\n"
+        "remote_ok: true\n"
+        "remote_countries: [India]\n"
+        "seniority: {min: mid, max: senior}\n"
+        "salary: {}\n"
+        "visa_sponsorship_needed: false\n"
+    )
+
+    @pytest.fixture
+    def seeded(self, tmp_db, tmp_path):
+        import sqlite3
+
+        from db import update_job_evaluation, upsert_job
+
+        prefs = tmp_path / "preferences.yaml"
+        prefs.write_text(self.PREFS)
+        upsert_job(_job(1, location="Bengaluru, India", remote=False))   # passes, new
+        upsert_job(_job(2, location="Toronto, Canada", remote=False))    # fails, new
+        upsert_job(_job(3, location="Remote - Canada", remote=True))     # fails, evaluated
+        upsert_job(_job(4, location="Toronto, Canada", remote=False))    # fails, but applied
+        upsert_job(_job(5, location="Toronto, Canada", remote=False))    # already gated
+        upsert_job(_job(6, location="Remote - USA", remote=True))        # fails, scored should_not_apply
+        update_job_evaluation("id3", 85, "should_apply", "{}", notes="great fit")
+        update_job_evaluation("id5", None, "should_not_apply", "{}", notes="hard gate: location mismatch: Toronto")
+        update_job_evaluation("id6", 65, "should_not_apply", "{}", notes="meh")
+        import db
+        conn = sqlite3.connect(db.DB_PATH)
+        conn.execute("UPDATE jobs SET status = 'applied' WHERE id = 'id4'")
+        conn.commit()
+        conn.close()
+        with patch.object(pipeline, "PREFS_PATH", prefs):
+            yield tmp_path
+
+    def _rows(self):
+        import sqlite3
+
+        import db
+        conn = sqlite3.connect(db.DB_PATH)
+        conn.row_factory = sqlite3.Row
+        rows = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM jobs")}
+        conn.close()
+        return rows
+
+    def test_dry_run_changes_nothing(self, seeded):
+        before = self._rows()
+        result = pipeline.run_regate()
+        assert result.apply is False and result.updated == 0 and result.backup_path is None
+        assert result.failing == 3
+        assert result.by_status == {"new": 1, "should_apply": 1, "should_not_apply": 1}
+        assert result.left_alone == 1
+        assert self._rows() == before
+        assert "Dry run" in result.summary()
+
+    def test_apply_marks_failing_jobs(self, seeded):
+        result = pipeline.run_regate(apply=True)
+        assert result.updated == 3
+        rows = self._rows()
+        for job_id in ("id2", "id3", "id6"):
+            assert rows[job_id]["status"] == "should_not_apply"
+            assert rows[job_id]["fit_score"] is None
+            assert rows[job_id]["notes"].startswith("hard gate: location mismatch")
+            assert rows[job_id]["eval_provider"] is None
+        assert rows["id1"]["status"] == "new"        # passes the gate
+        assert rows["id4"]["status"] == "applied"    # user progress is never touched
+        assert rows["id5"]["notes"] == "hard gate: location mismatch: Toronto"
+
+    def test_apply_writes_backup_with_original_data(self, seeded):
+        import sqlite3
+
+        result = pipeline.run_regate(apply=True)
+        assert result.backup_path and Path(result.backup_path).exists()
+        conn = sqlite3.connect(result.backup_path)
+        row = conn.execute("SELECT status, fit_score FROM jobs WHERE id = 'id3'").fetchone()
+        conn.close()
+        assert row == ("should_apply", 85)
+
+    def test_idempotent(self, seeded):
+        pipeline.run_regate(apply=True)
+        again = pipeline.run_regate(apply=True)
+        assert again.failing == 0 and again.updated == 0 and again.backup_path is None
+
+    def test_should_stop(self, seeded):
+        result = pipeline.run_regate(apply=True, should_stop=lambda: True)
+        assert result.cancelled is True and result.updated == 0
+
+    def test_missing_preferences_raises(self, tmp_db, tmp_path):
+        with patch.object(pipeline, "PREFS_PATH", tmp_path / "nope.yaml"):
+            with pytest.raises(pipeline.PipelineError):
+                pipeline.run_regate()

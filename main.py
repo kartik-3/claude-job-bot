@@ -274,6 +274,13 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     print(result.summary())
 
 
+def cmd_regate(args: argparse.Namespace) -> None:
+    from pipeline import run_regate
+
+    result = _run_or_exit(run_regate, apply=args.apply)
+    print(result.summary())
+
+
 def cmd_tailor(args: argparse.Namespace) -> None:
     from pipeline import run_tailor
 
@@ -434,6 +441,13 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate_p.add_argument("--id", default=None, metavar="JOB_ID",
                             help="Evaluate a single job by its ID (regardless of status)")
 
+    regate_p = sub.add_parser(
+        "regate",
+        help="Re-apply the current location/seniority filters to jobs already in the DB (dry run by default)",
+    )
+    regate_p.add_argument("--apply", action="store_true",
+                          help="Mark failing jobs should_not_apply (backs up the DB first)")
+
     tailor_p = sub.add_parser("tailor", help="Generate tailored resume PDFs for good-fit jobs")
     tailor_p.add_argument(
         "--review",
@@ -502,6 +516,7 @@ def main() -> None:
         "tailor": cmd_tailor,
         "apply": cmd_apply,
         "clear": cmd_clear,
+        "regate": cmd_regate,
         "serve": cmd_serve,
         "status": cmd_status,
         "report": cmd_report,

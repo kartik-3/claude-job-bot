@@ -141,3 +141,41 @@ def test_jobs_list_includes_eval_fields(client):
     assert job["eval_mode"] == "title_only"
     assert job["eval_provider"] == "local"
     assert job["eval_model"] == "qwen3:8b"
+
+
+def test_regate_defaults_to_dry_run(client):
+    seen = {}
+
+    def fake(apply=False, should_stop=None):
+        seen["apply"] = apply
+        return pipeline.RegateResult(apply=apply)
+
+    with patch.object(pipeline, "run_regate", fake), \
+         patch.object(pipeline, "preflight_regate", lambda: None):
+        resp = _post(client, "/api/tasks/regate/", {})
+        assert resp.status_code == 202
+        assert resp.json()["params"] == {"apply": False}
+        client.post(f"/api/tasks/{resp.json()['id']}/cancel/")
+    import time
+    for _ in range(50):
+        if "apply" in seen:
+            break
+        time.sleep(0.02)
+    assert seen["apply"] is False
+
+
+def test_regate_apply_flag_passed_through(client):
+    with patch.object(pipeline, "run_regate", lambda apply=False, should_stop=None: pipeline.RegateResult(apply=apply)), \
+         patch.object(pipeline, "preflight_regate", lambda: None):
+        resp = _post(client, "/api/tasks/regate/", {"apply": True})
+        assert resp.status_code == 202
+        assert resp.json()["params"] == {"apply": True}
+
+
+def test_regate_requires_preferences(client, tmp_path):
+    with patch.object(pipeline, "PREFS_PATH", tmp_path / "missing.yaml"):
+        assert _post(client, "/api/tasks/regate/", {}).status_code == 400
+
+
+def test_regate_rejects_unknown_field(client):
+    assert _post(client, "/api/tasks/regate/", {"submit": True}).status_code == 400

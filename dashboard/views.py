@@ -77,6 +77,10 @@ class EvaluateBody(_Body):
     job_id: str | None = None
 
 
+class RegateBody(_Body):
+    apply: bool = False
+
+
 class TailorBody(_Body):
     pass
 
@@ -147,6 +151,22 @@ def task_evaluate(request: object) -> JsonResponse:
     return _start(
         "evaluate", params,
         lambda stop: pipeline.run_evaluate(should_stop=stop, **params),
+    )
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def task_regate(request: object) -> JsonResponse:
+    body = _parse(RegateBody, request)
+    if isinstance(body, JsonResponse):
+        return body
+    try:
+        pipeline.preflight_regate()
+    except pipeline.PipelineError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    return _start(
+        "regate", {"apply": body.apply},
+        lambda stop: pipeline.run_regate(apply=body.apply, should_stop=stop),
     )
 
 
