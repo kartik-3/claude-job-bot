@@ -205,7 +205,9 @@ After each run, check `outputs/manual_queue.md` for jobs that need manual attent
 
 ## Web dashboard
 
-A local React + Django dashboard for browsing jobs, filtering, and updating status.
+A local React + Django dashboard for browsing jobs, filtering, updating status, and running the pipeline (`discover`, `evaluate`, `tailor`, `apply`, `status`, `report`, `clear`) without the CLI.
+
+The dashboard has two tabs: **Jobs** (the table) and **Pipeline** (run commands and see results).
 
 ### Start the dashboard
 
@@ -237,6 +239,44 @@ Open [http://localhost:5173](http://localhost:5173).
 - **Links** — direct links to the job listing and application page
 - **Job ID** — last column shows the first 8 chars; click to copy the full ID to clipboard (flashes green to confirm)
 - **Pagination** — 50 rows per page
+
+### Pipeline tab
+
+| Card / section | Same as CLI | Notes |
+|----------------|-------------|-------|
+| Discover | `discover [--company]` | Blank companies = all of `sources.yaml` |
+| Evaluate | `evaluate [--company --days --location --id]` | Needs `profile/preferences.yaml` and `profile/resume.md` |
+| Tailor | `tailor` | Runs **without** per-document review. The approve/reject step is not in the UI yet; use `python main.py tailor --review` for that |
+| Apply | `apply [--ats] [--submit]` | **Dry run** by default. "Submit for real…" needs you to type `SUBMIT` |
+| Status | `status --companies` | Counts per status, optional per-company breakdown |
+| Report | `report [--status --output]` | Table plus **Download CSV** |
+| Clear all jobs | `clear` | Needs you to type `DELETE`; refused while a task is running |
+
+Behaviour to know about:
+- **One task at a time.** Starting a second returns a "busy" message. This keeps live submissions sequential (one per 30s) and avoids database write contention.
+- **Live logs** stream into the task panel (polled every second). Recent runs stay selectable until the server restarts.
+- **Cancel** stops between companies, jobs, or applications. A call already in flight (an LLM request or a browser page) finishes first, so the status shows "cancelling…" for a moment.
+- **Failures don't take the server down.** An exception becomes a `failed` task with the error shown and the traceback in the server log. Missing profile files are reported up front (HTTP 400) instead of failing mid-run.
+- **Local only.** The API has no authentication and is bound to `127.0.0.1`. Don't expose it on a network.
+
+### API
+
+All endpoints are JSON unless noted. The CLI and the API share the same functions in `pipeline.py`.
+
+| Method & path | Purpose |
+|---------------|---------|
+| `GET /api/jobs/`, `PATCH /api/jobs/<id>/` | List jobs, update a job's status |
+| `POST /api/tasks/discover/` | `{companies?: [..]}` |
+| `POST /api/tasks/evaluate/` | `{companies?, days?, locations?, job_id?}` |
+| `POST /api/tasks/tailor/` | `{}` |
+| `POST /api/tasks/apply/` | `{ats?, submit?, confirm?}`; `submit: true` also needs `confirm: "SUBMIT"` |
+| `GET /api/tasks/`, `GET /api/tasks/<id>/?since=N` | Recent tasks; one task plus log lines after index `N` |
+| `POST /api/tasks/<id>/cancel/` | Request cancellation |
+| `GET /api/status/?companies=1` | Status counts (and company breakdown) |
+| `GET /api/report/?status=&format=csv` | Report rows as JSON, or a CSV download |
+| `DELETE /api/jobs/clear/` | `{confirm: "DELETE"}` deletes every job |
+
+Task start endpoints return `202` with the task, `409` if another task is running, and `400` for invalid input or missing profile files.
 
 ---
 
@@ -343,13 +383,15 @@ scrapers/                 # ATS API clients
   amazon.py               # Amazon Jobs public search API (by country code)
   oracle.py               # Oracle HCM Cloud CE REST API (tenant/siteNumber slug)
 llm.py                    # provider routing: local Ollama or Claude, per task
+pipeline.py               # callable commands shared by the CLI and the dashboard API
 evaluator/                # LLM-powered fit scoring + pre-filters
   filters.py              # hard_gate and keyword_matches — used by both discover and evaluate
 tailor/                   # resume tailoring + PDF rendering + cover letter generation
 applier/                  # Playwright form automation
 dashboard/                # web dashboard
-  views.py                # Django API (GET /api/jobs/, PATCH /api/jobs/<id>/)
-  frontend/               # Vite + React app
+  views.py                # Django API: jobs, pipeline tasks, status, report, clear
+  runner.py               # single-flight background task runner (logs, cancel, failure handling)
+  frontend/               # Vite + React app (Jobs tab + Pipeline tab)
 db/                       # SQLite database (gitignored)
 outputs/                  # tailored PDFs, screenshots, logs (gitignored)
 ```

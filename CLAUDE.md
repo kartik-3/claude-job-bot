@@ -37,6 +37,17 @@ See PLAN.md for architecture. Read it at phase start only.
 - Log every field decision: `(label, matched_key, value_source)`
 - Never estimate/guess on a required field
 
+## Pipeline & Dashboard API
+- Command logic lives in `pipeline.py` (callable, no `print`/`input`/`sys.exit`); `main.py` `cmd_*` and `dashboard/views.py` are thin wrappers. Add new command logic there, not inline in either
+- User-fixable problems raise `PipelineError`; the CLI turns it into `logging.error` + exit 1, the runner into a `failed` task
+- Long loops accept an optional `should_stop` callback and poll it between units of work
+- All API-triggered work goes through `dashboard/runner.py`: one task at a time, plain thread (Playwright sync API can't run on an event loop), failures caught and logged, never crash the server
+- Destructive/outward actions need a typed confirm token server-side, not just in the UI: live apply `confirm="SUBMIT"`, clear `confirm="DELETE"`. `run_apply(dry_run=False)` has no guard of its own
+- API stays local-only (127.0.0.1, no auth, csrf-exempt). Never bind it to a network interface
+- Never log resume content or `field_answers` values in task logs: the runner exposes them to the browser
+- Tailor via API runs without review until the approve/reject step is built (see PLAN.md Phase 8)
+- Don't commit SQLite side files (`db/*.sqlite-wal`, `-shm`); they are gitignored
+
 ## LLM Calls
 - All LLM calls go through `llm.py` (never call Anthropic/Ollama directly from a module)
 - Provider is chosen per task via env (`EVAL_PROVIDER`, `FIELD_MATCH_PROVIDER`, `TAILOR_PROVIDER`, global `LLM_PROVIDER`); defaults: eval/field_match=`local` (Ollama `qwen3:8b`), tailor=`claude`
