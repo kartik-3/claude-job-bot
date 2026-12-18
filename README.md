@@ -11,8 +11,8 @@ A personal job application bot that discovers roles from target companies, score
 | Phase | Command | What happens |
 |-------|---------|-------------|
 | 1 | `discover` | Fetches current openings from `sources.yaml`; pre-filters by title, location, age, and tech keywords using your preferences before storing |
-| 2 | `evaluate` | Hard-gates remaining jobs (seniority, excluded titles); scores survivors against your resume via Claude; marks `should_apply` / `should_not_apply` |
-| 3 | `tailor` | Generates a tailored resume PDF + cover letter per good-fit job |
+| 2 | `evaluate` | Hard-gates remaining jobs (seniority, excluded titles); scores survivors against your resume via a local Ollama model (default) or Claude; marks `should_apply` / `should_not_apply` |
+| 3 | `tailor` | Generates a tailored resume PDF + cover letter per good-fit job (Claude by default) |
 | 4 | `apply` | Fills and submits ATS forms via Playwright; aborts on unknown fields |
 | — | `status` | Shows job counts by status |
 | — | `report` | Shows all evaluated jobs ranked by fit score; exportable to CSV |
@@ -35,8 +35,20 @@ source .venv/bin/activate
 pip install -r requirements.txt
 playwright install chromium
 
-cp .env.example .env          # add your ANTHROPIC_API_KEY
+cp .env.example .env          # add your ANTHROPIC_API_KEY (needed only for tasks routed to Claude)
 ```
+
+### Local LLM (Ollama)
+
+`evaluate` and the `apply` field matcher use a local model by default, which saves Claude tokens. `tailor` stays on Claude unless you change it (see [LLM providers](#llm-providers)).
+
+```bash
+brew install ollama
+brew services start ollama      # or, in another terminal: ollama serve
+ollama pull qwen3:8b            # one model per command; ~5GB
+```
+
+On a 16GB Mac an 8B model at Q4 fits comfortably; avoid 14B and larger. Pick a model that supports turning thinking off (`qwen3:8b` does; the newer thinking-only `qwen3:4b` build does not).
 
 ### PDF rendering (required for `tailor`)
 
@@ -184,7 +196,7 @@ python main.py report --status should_apply --output shortlist.csv
 #   company   — company name
 #   title     — job title
 #   url       — direct link to the job / application page
-#   notes     — one-line reasoning from Claude, or hard-gate rejection reason
+#   notes     — one-line reasoning from the evaluating model, or hard-gate rejection reason
 ```
 
 After each run, check `outputs/manual_queue.md` for jobs that need manual attention (auth-required ATS, unknown form fields, CAPTCHAs).
@@ -272,9 +284,33 @@ For every `status=new` job that survived discovery filtering, `evaluate` runs tw
 
 1. **Hard gate (no LLM)** — re-runs the same title/seniority/location checks as discovery (catches any that slipped through without preferences), plus checks `excluded_titles`. Failures are marked `should_not_apply` instantly with a reason, no API call made.
 
-2. **LLM scoring** — Claude receives your resume, the JD, and your preferences (seniority range, locations, fit threshold). It returns a structured JSON score with matched requirements, concerns, and a `should_apply` boolean. Jobs scoring below `fit_score_threshold` (default 70) are marked `should_not_apply`.
+2. **LLM scoring** — The configured model (see [LLM providers](#llm-providers)) receives your resume, the JD, and your preferences (seniority range, locations, fit threshold). It returns a structured JSON score with matched requirements, concerns, and a `should_apply` boolean. Jobs scoring below `fit_score_threshold` (default 70) are marked `should_not_apply`. The local provider uses JSON-schema-constrained output; responses are still validated and retried once.
 
    Jobs with no description (Workday, Oracle HCM, Amazon) skip the keyword filter and are scored with a title-only prompt that returns a conservative score in the 45–75 range rather than a misleading zero. Hard-gate and keyword-gate rejections record `fit_score = NULL`, shown as `—` in the dashboard.
+
+---
+
+## LLM providers
+
+All LLM calls go through `llm.py`, which picks a provider per task:
+
+| Task | Used by | Default provider | Default model |
+|------|---------|------------------|---------------|
+| `eval` | `evaluate` | local (Ollama) | `qwen3:8b` |
+| `field_match` | `apply` (semantic fallback for unmapped form fields) | local (Ollama) | `qwen3:8b` |
+| `tailor` | `tailor` | Claude | `claude-sonnet-4-5` |
+
+Configure in `.env` (see `.env.example` for the full list). Precedence: task variable, then global, then default.
+
+- `EVAL_PROVIDER`, `FIELD_MATCH_PROVIDER`, `TAILOR_PROVIDER` — `local` or `claude`
+- `LLM_PROVIDER` — optional global override for all tasks
+- `LOCAL_MODEL_EVAL`, `LOCAL_MODEL_FIELD_MATCH`, `LOCAL_MODEL_TAILOR` — Ollama model names
+- `OLLAMA_HOST` — defaults to `http://localhost:11434`
+
+Notes:
+- **No automatic fallback** from local to Claude. If Ollama is down or the model is missing, the call fails with a clear error and the job is skipped or marked `error`; no Claude tokens are spent.
+- Each LLM-scored job records `eval_provider` and `eval_model` in the DB, so scores from different models can be compared. Rows scored before this was added have these as empty.
+- Small local models score less consistently than Claude. Spot-check scores before relying on them, and switch with `EVAL_PROVIDER=claude` if quality is not good enough.
 
 ---
 
@@ -306,7 +342,8 @@ scrapers/                 # ATS API clients
   workday.py              # Workday public search API (POST-based, per-tenant)
   amazon.py               # Amazon Jobs public search API (by country code)
   oracle.py               # Oracle HCM Cloud CE REST API (tenant/siteNumber slug)
-evaluator/                # Claude-powered fit scoring + pre-filters
+llm.py                    # provider routing: local Ollama or Claude, per task
+evaluator/                # LLM-powered fit scoring + pre-filters
   filters.py              # hard_gate and keyword_matches — used by both discover and evaluate
 tailor/                   # resume tailoring + PDF rendering + cover letter generation
 applier/                  # Playwright form automation
@@ -325,4 +362,4 @@ outputs/                  # tailored PDFs, screenshots, logs (gitignored)
 - `apply` defaults to dry-run; real submissions require `--submit`.
 - Unknown required form fields → abort, log to `outputs/unknowns.yaml`, mark `needs_manual`.
 - CAPTCHAs → mark `needs_manual`, move on.
-- Resume content is sent only to the Anthropic API and the specific ATS form being applied to.
+- Resume content is sent only to the Anthropic API, a local Ollama server on localhost, and the specific ATS form being applied to.
