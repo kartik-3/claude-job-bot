@@ -21,6 +21,14 @@ _REMOTE_BOILERPLATE = {"remote", "hybrid", "flexible", "fully", "wfh", "work", "
 _GLOBAL_REMOTE_TOKENS = {"worldwide", "global", "globally", "anywhere", "international"}
 
 
+def _mentions_india_city(loc: str, prefs) -> bool:
+    """True if `loc` (lowercased) names an India city/country as a whole word.
+
+    Word-boundary match, so "india" does not match "Indiana".
+    """
+    return any(re.search(r"\b" + re.escape(city) + r"\b", loc) for city in prefs.india_cities)
+
+
 def _remote_location_passes(loc: str, prefs) -> bool:
     """Gate for remote jobs when prefs.remote_countries is set.
 
@@ -37,7 +45,7 @@ def _remote_location_passes(loc: str, prefs) -> bool:
     for country in prefs.remote_countries:
         country_lower = country.lower()
         # "india" matches known India cities too ("Remote - Bengaluru")
-        if country_lower == "india" and any(city in loc for city in prefs.india_cities):
+        if country_lower == "india" and _mentions_india_city(loc, prefs):
             return True
         country_tokens = _tokens(country)
         if country_tokens and country_tokens.issubset(loc_tokens):
@@ -58,9 +66,13 @@ def _location_passes(job: dict, prefs) -> bool:
     for pref_loc in prefs.locations:
         pref_lower = pref_loc.lower()
         if pref_lower == "remote" and "remote" in loc_tokens:
-            return True
+            # Same country gate as flagged-remote jobs: the bare "Remote" pref must
+            # not let "Remote - Canada" through when the scraper didn't set remote=True.
+            if _remote_location_passes(loc, prefs):
+                return True
+            continue
         # "india" pref matches any known India city even when country isn't in location string
-        if pref_lower == "india" and any(city in loc for city in prefs.india_cities):
+        if pref_lower == "india" and _mentions_india_city(loc, prefs):
             return True
         # All pref tokens must appear in loc tokens (word-level, not character-level)
         pref_tokens = _tokens(pref_loc)

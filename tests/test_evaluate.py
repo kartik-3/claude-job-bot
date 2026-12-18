@@ -209,6 +209,38 @@ def test_remote_multi_location_including_india_passes(prefs_india_remote):
     assert passes
 
 
+@pytest.mark.parametrize("location", ["Remote - Canada", "Remote - USA", "Remote-Friendly, San Francisco, CA"])
+def test_remote_text_without_remote_flag_still_gated(prefs_india_remote, location):
+    """A bare 'Remote' in prefs.locations must not rescue a non-India job whose
+    remote flag wasn't set by the scraper but whose location text says remote."""
+    passes, reason = hard_gate(make_job(location=location, remote=False), prefs_india_remote)
+    assert not passes
+    assert "location mismatch" in reason
+
+
+@pytest.mark.parametrize("location", [
+    "Indiana, USA, Remote",
+    "Indianapolis, Indiana",
+    "Remote - Indiana",
+])
+def test_indiana_is_not_india(prefs_india_remote, location):
+    for remote in (True, False):
+        passes, _ = hard_gate(make_job(location=location, remote=remote), prefs_india_remote)
+        assert not passes
+
+
+def test_remote_text_without_flag_india_passes(prefs_india_remote):
+    passes, _ = hard_gate(make_job(location="Remote - India", remote=False), prefs_india_remote)
+    assert passes
+
+
+@pytest.mark.parametrize("location", ["New York, NY", "London, UK", "Toronto, Canada", "Singapore"])
+def test_inperson_outside_india_fails(prefs_india_remote, location):
+    passes, reason = hard_gate(make_job(location=location, remote=False), prefs_india_remote)
+    assert not passes
+    assert "location mismatch" in reason
+
+
 def test_remote_countries_empty_keeps_old_behavior(prefs):
     # prefs has remote_countries=[] (default) — any remote job passes
     passes, _ = hard_gate(make_job(location="Remote - USA", remote=True), prefs)
