@@ -192,6 +192,7 @@ python main.py report --status should_apply --output shortlist.csv
 
 # The CSV columns are:
 #   score     — fit score 0–100 (blank if rejected by hard gate before LLM scoring)
+#   eval_mode — jd (scored on the full description) or title_only (no JD available); blank if not LLM-scored
 #   status    — current pipeline status
 #   company   — company name
 #   title     — job title

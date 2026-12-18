@@ -124,3 +124,20 @@ def test_status_and_report(client):
 def test_task_not_found(client):
     assert client.get("/api/tasks/nope/").status_code == 404
     assert _post(client, "/api/tasks/nope/cancel/").status_code == 404
+
+
+def test_jobs_list_includes_eval_fields(client):
+    from db import update_job_evaluation, upsert_job
+    upsert_job({
+        "id": "a", "company": "Acme", "title": "Eng", "url": "https://x/1",
+        "apply_url": None, "ats": "oracle", "description": "", "location": "",
+        "remote": None, "posted_at": None,
+    })
+    update_job_evaluation(
+        "a", 60, "should_not_apply", "{}",
+        eval_provider="local", eval_model="qwen3:8b", eval_mode="title_only",
+    )
+    job = client.get("/api/jobs/").json()[0]
+    assert job["eval_mode"] == "title_only"
+    assert job["eval_provider"] == "local"
+    assert job["eval_model"] == "qwen3:8b"

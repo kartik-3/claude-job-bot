@@ -245,6 +245,7 @@ def run_evaluation(
             continue
 
         description = job.get("description") or ""
+        eval_mode = "jd" if description else "title_only"
         if description:
             logger.info("Evaluating: %s — %s", job["company"], job["title"])
             result = _call_claude(resume, description, prefs)
@@ -261,6 +262,7 @@ def run_evaluation(
                 notes="LLM evaluation failed",
                 eval_provider=eval_provider,
                 eval_model=eval_model,
+                eval_mode=eval_mode,
             )
             evaluated += 1
             continue
@@ -274,6 +276,7 @@ def run_evaluation(
             notes=result.reasoning,
             eval_provider=eval_provider,
             eval_model=eval_model,
+            eval_mode=eval_mode,
         )
         logger.info(
             "  score=%d should_apply=%s — %s",

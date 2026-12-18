@@ -26,7 +26,7 @@ COVER_LETTER_TEMPLATE_PATH = Path("profile_templates/cover_letter_template.md")
 SOURCES_PATH = Path("sources.yaml")
 OUTPUTS_DIR = Path("outputs")
 
-REPORT_FIELDS = ["score", "status", "company", "title", "url", "notes"]
+REPORT_FIELDS = ["score", "eval_mode", "status", "company", "title", "url", "notes"]
 
 
 class PipelineError(Exception):
@@ -370,6 +370,7 @@ def report_rows(status: str | None = None) -> list[dict]:
     return [
         {
             "score": job["fit_score"] if job["fit_score"] is not None else "",
+            "eval_mode": job["eval_mode"] or "",
             "status": job["status"] or "",
             "company": job["company"] or "",
             "title": job["title"] or "",

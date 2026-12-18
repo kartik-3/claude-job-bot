@@ -153,3 +153,82 @@ class TestEvalProvenance:
         ).fetchone()
         conn.close()
         assert row == (None, None)
+
+
+class TestEvalModeMigration:
+    _OLD_SCHEMA = """
+        CREATE TABLE jobs (
+            id TEXT PRIMARY KEY, company TEXT NOT NULL, title TEXT NOT NULL,
+            url TEXT NOT NULL, apply_url TEXT, ats TEXT NOT NULL, description TEXT,
+            location TEXT, remote INTEGER, posted_at TEXT, date_added TEXT,
+            discovered_at TEXT NOT NULL, fit_score INTEGER,
+            status TEXT NOT NULL DEFAULT 'new', evaluation_json TEXT,
+            eval_provider TEXT, eval_model TEXT,
+            tailored_resume_path TEXT, cover_letter_path TEXT, applied_at TEXT,
+            screenshot_path TEXT, notes TEXT,
+            CHECK (status IN ('new','evaluated','should_apply','should_not_apply',
+                'tailored','applied','needs_manual','blocked','error',
+                'needs_referral','asked_referral','applied_with_referral','reached_out'))
+        );
+    """
+
+    def _seed(self, db_path):
+        conn = sqlite3.connect(db_path)
+        conn.executescript(self._OLD_SCHEMA)
+        rows = [
+            ("empty_desc", "", 55),
+            ("null_desc", None, 60),
+            ("has_desc", "Real JD text", 80),
+            ("hard_gated", "Real JD text", None),
+        ]
+        for job_id, desc, score in rows:
+            conn.execute(
+                "INSERT INTO jobs (id, company, title, url, ats, description, fit_score, discovered_at)"
+                " VALUES (?, 'Acme', 'Eng', 'https://x', 'oracle', ?, ?, '2026-01-01')",
+                (job_id, desc, score),
+            )
+        conn.commit()
+        conn.close()
+
+    def _modes(self, db_path):
+        conn = sqlite3.connect(db_path)
+        modes = dict(conn.execute("SELECT id, eval_mode FROM jobs"))
+        conn.close()
+        return modes
+
+    def test_backfill(self, tmp_path):
+        db_path = tmp_path / "old.sqlite"
+        self._seed(db_path)
+        with patch("db.DB_PATH", db_path):
+            from db import init_db
+            init_db()
+        assert self._modes(db_path) == {
+            "empty_desc": "title_only",
+            "null_desc": "title_only",
+            "has_desc": "jd",
+            "hard_gated": None,
+        }
+
+    def test_backfill_runs_once(self, tmp_path):
+        """A later-fetched description must not relabel an existing title-only score."""
+        db_path = tmp_path / "old.sqlite"
+        self._seed(db_path)
+        with patch("db.DB_PATH", db_path):
+            from db import init_db
+            init_db()
+            conn = sqlite3.connect(db_path)
+            conn.execute("UPDATE jobs SET description = 'Fetched later' WHERE id = 'null_desc'")
+            conn.commit()
+            conn.close()
+            init_db()
+        assert self._modes(db_path)["null_desc"] == "title_only"
+
+    def test_update_job_evaluation_stores_mode(self, tmp_db):
+        with patch("db.DB_PATH", tmp_db):
+            from db import update_job_evaluation, upsert_job
+            upsert_job(_sample_job())
+            update_job_evaluation("abc123", 60, "should_not_apply", "{}", eval_mode="title_only")
+        conn = sqlite3.connect(tmp_db)
+        row = conn.execute("SELECT eval_mode FROM jobs WHERE id='abc123'").fetchone()
+        conn.close()
+        assert row == ("title_only",)

@@ -314,12 +314,14 @@ def cmd_report(args: argparse.Namespace) -> None:
 
     # Terminal table
     W_SCORE  = 6
+    W_MODE   = 10
     W_STATUS = 16
     W_CO     = 20
     W_TITLE  = 40
 
     header = (
         f"{'Score':>{W_SCORE}}  "
+        f"{'Eval':<{W_MODE}}  "
         f"{'Status':<{W_STATUS}}  "
         f"{'Company':<{W_CO}}  "
         f"{'Title':<{W_TITLE}}  "
@@ -333,6 +335,7 @@ def cmd_report(args: argparse.Namespace) -> None:
         score_str = f"{score:>5}" if score != "" else "    -"
         print(
             f"{score_str}  "
+            f"{(row['eval_mode'].replace('_', ' ') or '-'):<{W_MODE}}  "
             f"{row['status'][:W_STATUS]:<{W_STATUS}}  "
             f"{row['company'][:W_CO]:<{W_CO}}  "
             f"{row['title'][:W_TITLE]:<{W_TITLE}}  "
