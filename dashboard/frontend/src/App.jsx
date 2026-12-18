@@ -1,12 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import logo from './../public/logo.png';
-
-const STATUSES = [
-  'new', 'evaluated', 'should_apply', 'should_not_apply',
-  'tailored', 'applied', 'needs_manual', 'blocked', 'error',
-  'needs_referral', 'asked_referral', 'applied_with_referral',
-  'reached_out',
-]
+import { STATUSES } from './constants'
+import Pipeline from './Pipeline'
 const PAGE_SIZE = 50
 
 const MULTI = () => ({ values: [], mode: 'include' })
@@ -42,12 +37,15 @@ export default function App() {
   const [toast, setToast] = useState(null)
   const [visibleCols, setVisibleCols] = useState(DEFAULT_VISIBLE)
   const [copiedId, setCopiedId] = useState(null)
+  const [tab, setTab] = useState('jobs')
 
-  useEffect(() => {
-    fetch('/api/jobs/')
+  const loadJobs = useCallback(() => {
+    return fetch('/api/jobs/')
       .then(r => r.json())
       .then(data => { setJobs(data); setLoading(false) })
   }, [])
+
+  useEffect(() => { loadJobs() }, [loadJobs])
 
   const companies  = useMemo(() => [...new Set(jobs.map(j => j.company))].sort(), [jobs])
   const atsList    = useMemo(() => [...new Set(jobs.map(j => j.ats))].sort(), [jobs])
@@ -149,18 +147,24 @@ export default function App() {
         <div style={{ display: 'flex', alignItems: 'center' }}>
           <img src={logo} alt="Logo" style={{ width: '40px', marginRight: '10px' }} />
           <h1>Job Bot</h1>
+          <nav className="tabs">
+            <button className={`tab${tab === 'jobs' ? ' active' : ''}`} onClick={() => setTab('jobs')}>Jobs</button>
+            <button className={`tab${tab === 'pipeline' ? ' active' : ''}`} onClick={() => setTab('pipeline')}>Pipeline</button>
+          </nav>
         </div>
-        <div className="stats">
+        {tab === 'jobs' && <div className="stats">
           {['should_apply', 'tailored', 'applied', 'needs_manual'].map(s => (
             <div key={s} className="stat">{s.replace(/_/g, ' ')}: <strong>{counts[s] || 0}</strong></div>
           ))}
           <div className="stat total">showing: <strong>{filtered.length}</strong></div>
           {hasFilters && <button className="clear-btn" onClick={clearFilters}>✕ clear filters</button>}
           <ColVisPanel cols={ALL_COLS} visible={visibleCols} onChange={setVisibleCols} />
-        </div>
+        </div>}
       </header>
 
-      {loading ? (
+      {tab === 'pipeline' ? (
+        <Pipeline onToast={showToast} onTaskFinished={loadJobs} />
+      ) : loading ? (
         <div className="loading">Loading jobs…</div>
       ) : (
         <>

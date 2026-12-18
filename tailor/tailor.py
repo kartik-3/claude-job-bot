@@ -2,6 +2,7 @@ import difflib
 import logging
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from llm import call_llm
@@ -168,10 +169,12 @@ def run_tailoring(
     cover_letter_template_md: str,
     output_dir: Path,
     review: bool = False,
+    should_stop: Callable[[], bool] | None = None,
 ) -> tuple[int, int]:
     """Tailor resume + cover letter for all should_apply jobs.
 
-    Returns (tailored_count, failed_count).
+    Returns (tailored_count, failed_count). ``should_stop`` is polled before
+    each job so a caller can cancel cleanly.
     """
     from db import get_jobs_by_status, update_job_tailored
 
@@ -183,6 +186,9 @@ def run_tailoring(
     tailored_count = failed_count = 0
 
     for job in jobs:
+        if should_stop and should_stop():
+            logger.info("Tailoring cancelled")
+            break
         company = job["company"]
         title = job["title"]
         job_slug = f"{slugify(company)}-{slugify(title)}"

@@ -294,6 +294,24 @@ dashboard/
 
 ---
 
+## Phase 8 — Pipeline UI (run commands from the dashboard)
+
+**Goal:** Run `discover`, `evaluate`, `tailor`, `apply`, `status`, `report` and `clear` from the web UI instead of the CLI.
+
+**Design:**
+- `pipeline.py` holds the callable operations (`run_discover`, `run_evaluate`, `run_tailor`, `run_apply_pipeline`, `status_summary`, `report_rows`, `clear_jobs`). No print/input/sys.exit; user-fixable problems raise `PipelineError`. The CLI `cmd_*` functions call these too.
+- `dashboard/runner.py`: single-flight background runner (one task at a time, plain thread because Playwright's sync API can't run on an event loop). Captures that thread's log records, supports cooperative cancel via `should_stop` (polled between companies/jobs/applications), and turns any exception, including `SystemExit`, into a `failed` task rather than a crash.
+- `db.get_connection()` now uses WAL and a 30s busy timeout since a worker thread and the Django views write concurrently.
+- Safety: `apply` is dry-run unless the request has `submit=true` and `confirm="SUBMIT"`; clearing needs `confirm="DELETE"` and is refused while a task runs. Both are typed-confirmation modals in the UI.
+
+**API:** `POST /api/tasks/{discover,evaluate,tailor,apply}/` (202, or 409 if busy, 400 on preflight/validation), `GET /api/tasks/`, `GET /api/tasks/<id>/?since=N` (polling logs), `POST /api/tasks/<id>/cancel/`, `GET /api/status/?companies=1`, `GET /api/report/?status=&format=csv`, `DELETE /api/jobs/clear/`.
+
+**UI:** a Pipeline tab next to Jobs (`Pipeline.jsx`, `TaskPanel.jsx`, `StatusReport.jsx`, `ConfirmModal.jsx`).
+
+**Deferred to next phase — tailor approve/reject:** `tailor --review` blocks on `input()`. The UI currently runs tailor without review. Plan: optional `review_cb(job, kind, text) -> bool` on `run_tailoring`, a `waiting_for_review` task state, `GET/POST /api/tasks/<id>/review`, and a review screen.
+
+---
+
 ## Phase 6 — Manual Queue
 
 **Goal:** Clean report of everything that couldn't be auto-applied.

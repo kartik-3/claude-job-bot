@@ -1,0 +1,82 @@
+.pipeline { padding: 16px 24px 32px; display: flex; flex-direction: column; gap: 16px; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+
+.panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; }
+.panel h2 { font-size: 15px; font-weight: 700; text-transform: capitalize; }
+.panel h3 { font-size: 13px; margin: 12px 0 6px; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.report-head { margin-top: 20px; }
+
+.card { display: flex; flex-direction: column; gap: 10px; }
+.card label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #475569; }
+.card button { align-self: flex-start; margin-top: auto; }
+
+.pipeline input, .pipeline select {
+  padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 13px; background: #fff;
+}
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.muted { color: #64748b; font-size: 12px; }
+.check { font-size: 12px; display: flex; gap: 6px; align-items: center; color: #475569; }
+
+.btn {
+  display: inline-block; padding: 6px 14px; border-radius: 5px; border: 1px solid #cbd5e1;
+  background: #fff; color: #1e293b; font-size: 13px; cursor: pointer; text-decoration: none;
+}
+.btn:hover:not(:disabled) { background: #f1f5f9; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn-primary { background: #1e293b; border-color: #1e293b; color: #fff; }
+.btn-primary:hover:not(:disabled) { background: #334155; }
+.btn-danger { background: #dc2626; border-color: #dc2626; color: #fff; }
+.btn-danger:hover:not(:disabled) { background: #b91c1c; }
+
+.log {
+  background: #0f172a; color: #e2e8f0; border-radius: 6px; padding: 10px 12px; margin-top: 8px;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+}
+.task-summary { margin-top: 6px; font-weight: 600; }
+.task-error { margin-top: 6px; color: #b91c1c; font-weight: 600; }
+
+.pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; margin-left: 6px; text-transform: none; }
+.pill-running { background: #dbeafe; color: #1d4ed8; }
+.pill-succeeded { background: #dcfce7; color: #15803d; }
+.pill-failed { background: #fee2e2; color: #b91c1c; }
+.pill-cancelled { background: #fef3c7; color: #b45309; }
+
+.history ul { list-style: none; display: flex; flex-direction: column; gap: 2px; max-height: 140px; overflow: auto; }
+.link-btn { background: none; border: none; color: #2563eb; cursor: pointer; font-size: 12px; padding: 2px 0; }
+.link-btn.active { font-weight: 700; color: #1e293b; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.chip { padding: 2px 10px; border-radius: 10px; font-size: 12px; background: #e2e8f0; }
+.chip strong { margin-left: 4px; }
+.chip-total { background: #1e293b; color: #fff; }
+
+.table-scroll { overflow: auto; max-height: 360px; margin-top: 8px; }
+table.mini { width: 100%; border-collapse: collapse; font-size: 12px; }
+table.mini th, table.mini td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #f1f5f9; }
+table.mini th { position: sticky; top: 0; background: #f8fafc; }
+
+.danger-zone {
+  margin-top: 20px; padding-top: 14px; border-top: 1px solid #fee2e2;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+
+.modal-backdrop {
+  position: fixed; inset: 0; background: rgba(15,23,42,.55);
+  display: flex; align-items: center; justify-content: center; z-index: 50;
+}
+.modal { background: #fff; border-radius: 10px; padding: 20px; width: min(440px, 92vw); display: flex; flex-direction: column; gap: 12px; }
+.modal h2 { font-size: 16px; }
+.modal-label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #475569; }
+.modal-label code { background: #f1f5f9; padding: 0 4px; border-radius: 3px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+.tabs { display: flex; gap: 4px; margin-left: 24px; }
+.tab {
+  padding: 5px 14px; border-radius: 5px; border: none; background: transparent;
+  color: #cbd5e1; font-size: 13px; cursor: pointer;
+}
+.tab:hover { background: rgba(255,255,255,.1); }
+.tab.active { background: rgba(255,255,255,.18); color: #fff; font-weight: 600; }

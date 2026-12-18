@@ -239,282 +239,77 @@ def cmd_detect(args: argparse.Namespace) -> None:
             print(f"  {name:<30}  {ats}/{slug}")
 
 
-def _fix_workday_urls(company_name: str, host: str, site: str) -> int:
-    """Fix existing DB records that are missing /{site}/ in their Workday URL.
-    Returns the number of rows updated."""
-    from db import get_connection
-    from scrapers.base import make_job_id
+def _run_or_exit(fn, *args, **kwargs):
+    """Call a pipeline function; turn PipelineError into a logged error + exit(1)."""
+    from pipeline import PipelineError
 
-    broken_prefix = f"https://{host}/job/"
-    correct_prefix = f"https://{host}/{site}/job/"
-
-    with get_connection() as conn:
-        rows = conn.execute(
-            "SELECT id, company, title, url FROM jobs WHERE ats='workday' AND company=? AND url LIKE ?",
-            (company_name, f"https://{host}/job/%"),
-        ).fetchall()
-        for row in rows:
-            new_url = row["url"].replace(broken_prefix, correct_prefix, 1)
-            new_id = make_job_id(row["company"], row["title"], new_url)
-            conn.execute(
-                "UPDATE jobs SET id=?, url=?, apply_url=? WHERE id=?",
-                (new_id, new_url, new_url, row["id"]),
-            )
-    return len(rows)
-
-
-_MAX_AGE_DAYS: dict[str, int] = {
-    "workday": 30,   # Workday 30+ already filtered in scraper; this catches N-day strings
-}
-_DEFAULT_MAX_AGE_DAYS = 60
-
-
-def _job_too_old(job: dict) -> bool:
-    """Return True if posted_at is parseable and older than the ATS max age."""
-    from datetime import date
-    posted = job.get("posted_at")
-    if not posted:
-        return False
     try:
-        posted_date = date.fromisoformat(str(posted)[:10])
-    except ValueError:
-        return False
-    ats = job.get("ats", "")
-    max_age = _MAX_AGE_DAYS.get(ats, _DEFAULT_MAX_AGE_DAYS)
-    return (date.today() - posted_date).days > max_age
+        return fn(*args, **kwargs)
+    except PipelineError as exc:
+        logging.error("%s", exc)
+        sys.exit(1)
 
 
-def _apply_filter(job: dict, prefs) -> tuple[bool, str]:
-    """Run hard_gate + keyword_matches. Returns (passes, reason)."""
-    from evaluator.filters import hard_gate, keyword_matches
-    passes, reason = hard_gate(job, prefs)
-    if not passes:
-        return False, reason
-    if not keyword_matches(job.get("description"), prefs):
-        return False, "no tech keywords in description"
-    return True, ""
+def _split_csv(value: str | None) -> list[str] | None:
+    return [v.strip() for v in value.split(",") if v.strip()] if value else None
 
 
 def cmd_discover(args: argparse.Namespace) -> None:
-    import json
-    import yaml
-    from db import get_jobs_by_status, init_db, update_job_evaluation, upsert_job
-    from evaluator.evaluate import load_preferences
-    from scrapers import get_scraper
-    from scrapers.base import Company
+    from pipeline import run_discover
 
-    init_db()
-
-    prefs_path = Path("profile/preferences.yaml")
-    prefs = None
-    if prefs_path.exists():
-        prefs = load_preferences(prefs_path)
-        logging.info(
-            "Preferences loaded — %d target roles, locations: %s, remote_ok: %s",
-            len(prefs.target_roles),
-            prefs.locations,
-            prefs.remote_ok,
-        )
-    else:
-        logging.warning("profile/preferences.yaml not found — storing all jobs without filtering")
-
-    sources_path = Path("sources.yaml")
-    companies = [Company(**c) for c in yaml.safe_load(sources_path.read_text())]
-
-    if args.company:
-        filters = [f.strip().lower() for f in args.company.split(",") if f.strip()]
-        companies = [c for c in companies if any(f in c.name.lower() for f in filters)]
-        logging.info("Filtered to %d companies: %s", len(companies), [c.name for c in companies])
-
-    total_new = total_filtered = 0
-    for company in companies:
-        scraper = get_scraper(company.ats)
-        if scraper is None:
-            logging.warning("No scraper for ATS '%s' (company: %s) — skipping", company.ats, company.name)
-            continue
-        try:
-            jobs = scraper.fetch_jobs(company)
-        except Exception as exc:
-            logging.error("Failed to fetch jobs for %s: %s", company.name, exc)
-            continue
-
-        kept = filtered = 0
-        for job in jobs:
-            job_dict = job.model_dump()
-            if _job_too_old(job_dict):
-                logging.info("  skip  %s — %s [too old: %s]", company.name, job.title, job.posted_at)
-                filtered += 1
-                continue
-            if prefs is not None:
-                passes, reason = _apply_filter(job_dict, prefs)
-                if not passes:
-                    logging.info("  skip  %s — %s [%s]", company.name, job.title, reason)
-                    filtered += 1
-                    continue
-            if upsert_job(job_dict):
-                kept += 1
-
-        total_new += kept
-        total_filtered += filtered
-        logging.info(
-            "%s: %d fetched, %d new, %d filtered",
-            company.name, len(jobs), kept, filtered,
-        )
-
-        # One-time URL fix for Workday jobs stored before the /{site}/ bug was fixed.
-        if company.ats == "workday" and company.slug and "/" in company.slug:
-            host_part, site = company.slug.split("/", 1)
-            host = f"{host_part}.myworkdayjobs.com"
-            fixed = _fix_workday_urls(company.name, host, site)
-            if fixed:
-                logging.info("%s: fixed %d broken Workday URLs", company.name, fixed)
-
-    # Retroactively filter any status=new jobs already in the DB that no longer
-    # match preferences (e.g. from runs before this feature existed, or after
-    # preferences were tightened).
-    retro_filtered = 0
-    if prefs is not None:
-        for job in get_jobs_by_status("new"):
-            passes, reason = _apply_filter(job, prefs)
-            if not passes:
-                logging.info(
-                    "  retro-filter  %s — %s [%s]",
-                    job["company"], job["title"], reason,
-                )
-                update_job_evaluation(
-                    job["id"],
-                    fit_score=0,
-                    status="should_not_apply",
-                    evaluation_json=json.dumps({"hard_gate_reason": reason}),
-                    notes=f"filtered at discover: {reason}",
-                )
-                retro_filtered += 1
-
-    total_filtered += retro_filtered
-    summary = f"Discovery complete — {total_new} new jobs added"
-    if prefs is not None:
-        summary += f", {total_filtered} filtered by preferences"
-        if retro_filtered:
-            summary += f" ({retro_filtered} retroactively from existing new jobs)"
-    print(summary)
+    result = _run_or_exit(run_discover, _split_csv(args.company))
+    print(result.summary())
 
 
 def cmd_evaluate(args: argparse.Namespace) -> None:
-    from db import init_db
-    from evaluator.evaluate import load_preferences, run_evaluation
+    from pipeline import run_evaluate
 
-    init_db()
-
-    prefs_path = Path("profile/preferences.yaml")
-    resume_path = Path("profile/resume.md")
-
-    if not prefs_path.exists():
-        logging.error("Missing %s — copy from profile_templates/preferences.yaml", prefs_path)
-        sys.exit(1)
-    if not resume_path.exists():
-        logging.error("Missing %s — copy from profile_templates/resume.md", resume_path)
-        sys.exit(1)
-
-    prefs = load_preferences(prefs_path)
-    resume = resume_path.read_text()
-
-    companies = [c.strip() for c in args.company.split(",")] if args.company else None
-    locations = [l.strip() for l in args.location.split(",")] if args.location else None
-
-    evaluated, should_apply, skipped = run_evaluation(
-        prefs, resume,
-        companies=companies,
+    result = _run_or_exit(
+        run_evaluate,
+        companies=_split_csv(args.company),
         days=args.days,
-        locations=locations,
+        locations=_split_csv(args.location),
         job_id=args.id,
     )
-    print(f"Evaluated {evaluated} jobs — {should_apply} to apply, {skipped} skipped")
+    print(result.summary())
 
 
 def cmd_tailor(args: argparse.Namespace) -> None:
-    from db import init_db
-    from tailor.tailor import run_tailoring
+    from pipeline import run_tailor
 
-    init_db()
-
-    resume_path = Path("profile/resume.md")
-    template_path = Path("profile_templates/cover_letter_template.md")
-    output_dir = Path("outputs")
-
-    if not resume_path.exists():
-        logging.error("Missing %s — copy from profile_templates/resume.md", resume_path)
-        sys.exit(1)
-
-    resume_md = resume_path.read_text()
-    template_md = template_path.read_text()
-
-    tailored, failed = run_tailoring(
-        resume_md, template_md, output_dir, review=args.review
-    )
-    print(f"Tailored {tailored} jobs — {failed} failed")
+    result = _run_or_exit(run_tailor, review=args.review)
+    print(result.summary())
 
 
 def cmd_apply(args: argparse.Namespace) -> None:
-    from db import init_db
-    from applier import run_apply
-
-    init_db()
-
-    field_answers_path = Path("profile/field_answers.yaml")
-    outputs_dir = Path("outputs")
-
-    if not field_answers_path.exists():
-        logging.error(
-            "Missing %s — copy from profile_templates/field_answers.yaml",
-            field_answers_path,
-        )
-        sys.exit(1)
+    from pipeline import preflight_apply, run_apply_pipeline
 
     dry_run = not args.submit
     if not dry_run:
+        # Check inputs before asking the user to confirm a real submission.
+        _run_or_exit(preflight_apply)
         confirm = input("About to submit real applications. Type 'yes' to continue: ")
         if confirm.strip().lower() != "yes":
             print("Aborted.")
             sys.exit(0)
 
-    applied, dry_run_count, manual = run_apply(
-        field_answers_path=field_answers_path,
-        outputs_dir=outputs_dir,
-        ats_filter=args.ats,
-        dry_run=dry_run,
-    )
-
-    mode = "DRY RUN" if dry_run else "LIVE"
-    print(f"[{mode}] Applied: {applied} | Dry-run complete: {dry_run_count} | Needs manual: {manual}")
+    result = _run_or_exit(run_apply_pipeline, ats=args.ats, dry_run=dry_run)
+    print(result.summary())
 
 
 def cmd_report(args: argparse.Namespace) -> None:
-    import csv as csv_mod
+    from pipeline import report_rows, write_report_csv
 
-    from db import get_evaluated_jobs, init_db
-
-    init_db()
-
-    jobs = get_evaluated_jobs(status_filter=args.status or None)
-    if not jobs:
+    rows = _run_or_exit(report_rows, args.status or None)
+    if not rows:
         print("No evaluated jobs found.")
         return
 
     if args.output:
         out_path = Path(args.output)
         with out_path.open("w", newline="", encoding="utf-8") as f:
-            writer = csv_mod.DictWriter(f, fieldnames=["score", "status", "company", "title", "url", "notes"])
-            writer.writeheader()
-            for job in jobs:
-                writer.writerow({
-                    "score":   job["fit_score"] if job["fit_score"] is not None else "",
-                    "status":  job["status"] or "",
-                    "company": job["company"] or "",
-                    "title":   job["title"] or "",
-                    "url":     job["apply_url"] or job["url"] or "",
-                    "notes":   job["notes"] or "",
-                })
-        print(f"Saved {len(jobs)} jobs to {out_path}")
+            write_report_csv(rows, f)
+        print(f"Saved {len(rows)} jobs to {out_path}")
         return
 
     # Terminal table
@@ -533,58 +328,47 @@ def cmd_report(args: argparse.Namespace) -> None:
     print(header)
     print("-" * len(header))
 
-    for job in jobs:
-        score = job["fit_score"]
-        score_str = f"{score:>5}" if score is not None else "    -"
-        status = (job["status"] or "")[:W_STATUS]
-        company = (job["company"] or "")[:W_CO]
-        title   = (job["title"]   or "")[:W_TITLE]
-        url     = job["apply_url"] or job["url"] or ""
+    for row in rows:
+        score = row["score"]
+        score_str = f"{score:>5}" if score != "" else "    -"
         print(
             f"{score_str}  "
-            f"{status:<{W_STATUS}}  "
-            f"{company:<{W_CO}}  "
-            f"{title:<{W_TITLE}}  "
-            f"{url}"
+            f"{row['status'][:W_STATUS]:<{W_STATUS}}  "
+            f"{row['company'][:W_CO]:<{W_CO}}  "
+            f"{row['title'][:W_TITLE]:<{W_TITLE}}  "
+            f"{row['url']}"
         )
 
-    print(f"\n{len(jobs)} jobs listed.")
+    print(f"\n{len(rows)} jobs listed.")
 
 
 def cmd_status(args: argparse.Namespace) -> None:
-    from db import count_jobs, get_company_stats, init_db
+    from pipeline import status_summary
 
-    init_db()
-    total = count_jobs()
-    print(f"{total} jobs in database")
+    summary = status_summary(include_companies=getattr(args, "companies", False))
+    print(f"{summary['total']} jobs in database")
+    for status, n in summary["by_status"].items():
+        print(f"  {status}: {n}")
 
-    if total > 0:
-        from db import STATUSES
-
-        for status in STATUSES:
-            n = count_jobs(status)
-            if n:
-                print(f"  {status}: {n}")
-
-    if getattr(args, "companies", False):
-        stats = get_company_stats()
-        if not stats:
-            return
-        print(f"\n{len(stats)} companies scraped:\n")
-        W_CO  = max(len(s["company"]) for s in stats)
-        W_ATS = max(len(s["ats"])     for s in stats)
-        header = f"  {'Company':<{W_CO}}  {'ATS':<{W_ATS}}  {'Total':>5}  {'Apply':>5}  {'Reject':>6}  {'Pending':>7}"
-        print(header)
-        print("  " + "-" * (len(header) - 2))
-        for s in stats:
-            print(
-                f"  {s['company']:<{W_CO}}  {s['ats']:<{W_ATS}}"
-                f"  {s['total']:>5}  {s['to_apply']:>5}  {s['rejected']:>6}  {s['pending']:>7}"
-            )
+    stats = summary.get("companies")
+    if not stats:
+        return
+    print(f"\n{len(stats)} companies scraped:\n")
+    W_CO  = max(len(s["company"]) for s in stats)
+    W_ATS = max(len(s["ats"])     for s in stats)
+    header = f"  {'Company':<{W_CO}}  {'ATS':<{W_ATS}}  {'Total':>5}  {'Apply':>5}  {'Reject':>6}  {'Pending':>7}"
+    print(header)
+    print("  " + "-" * (len(header) - 2))
+    for s in stats:
+        print(
+            f"  {s['company']:<{W_CO}}  {s['ats']:<{W_ATS}}"
+            f"  {s['total']:>5}  {s['to_apply']:>5}  {s['rejected']:>6}  {s['pending']:>7}"
+        )
 
 
 def cmd_clear(args: argparse.Namespace) -> None:
-    from db import count_jobs, get_connection, init_db
+    from db import count_jobs, init_db
+    from pipeline import clear_jobs
 
     init_db()
     total = count_jobs()
@@ -598,9 +382,7 @@ def cmd_clear(args: argparse.Namespace) -> None:
         print("Aborted.")
         return
 
-    with get_connection() as conn:
-        conn.execute("DELETE FROM jobs")
-    print(f"Deleted {total} jobs.")
+    print(f"Deleted {clear_jobs()} jobs.")
 
 
 def cmd_serve(args: argparse.Namespace) -> None:

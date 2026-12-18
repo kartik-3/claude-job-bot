@@ -1,5 +1,6 @@
 import json
 import logging
+from collections.abc import Callable
 from pathlib import Path
 
 import yaml
@@ -193,8 +194,12 @@ def run_evaluation(
     days: int | None = None,
     locations: list[str] | None = None,
     job_id: str | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> tuple[int, int, int]:
-    """Evaluate status=new jobs. Returns (evaluated, should_apply, skipped)."""
+    """Evaluate status=new jobs. Returns (evaluated, should_apply, skipped).
+
+    ``should_stop`` is polled before each job so a caller can cancel cleanly.
+    """
     from db import get_jobs_for_evaluation, update_job_evaluation
 
     jobs = get_jobs_for_evaluation(companies=companies, days=days, locations=locations, job_id=job_id)
@@ -208,6 +213,9 @@ def run_evaluation(
     evaluated = should_apply_count = skipped_count = 0
 
     for job in jobs:
+        if should_stop and should_stop():
+            logger.info("Evaluation cancelled")
+            break
         passes, reason = hard_gate(job, prefs)
         if not passes:
             logger.info("Hard gate: %s — %s [%s]", job["company"], job["title"], reason)
