@@ -45,8 +45,11 @@ CREATE TABLE IF NOT EXISTS jobs (
 
 def get_connection() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    # The dashboard runs pipeline tasks in a worker thread while Django views
+    # read/write concurrently: wait on locks instead of failing after 5s.
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
     return conn
 
 

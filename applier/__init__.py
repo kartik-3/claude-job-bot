@@ -1,6 +1,7 @@
 """Auto-apply module — Playwright-based form filling for Greenhouse, Lever, Ashby."""
 import logging
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import yaml
@@ -48,8 +49,11 @@ def run_apply(
     outputs_dir: Path,
     ats_filter: str | None = None,
     dry_run: bool = True,
+    should_stop: Callable[[], bool] | None = None,
 ) -> tuple[int, int, int]:
     """Apply to all tailored jobs. Returns (applied, dry_run_count, needs_manual).
+
+    ``should_stop`` is polled before each job and during the rate-limit wait.
 
     Requires playwright to be installed: `playwright install chromium`
     """
@@ -82,6 +86,9 @@ def run_apply(
         )
 
         for job in jobs:
+            if should_stop and should_stop():
+                logger.info("Apply cancelled")
+                break
             ats = job["ats"]
             apply_fn = _APPLY_FN.get(ats)
             if apply_fn is None:
@@ -107,7 +114,15 @@ def run_apply(
                 if elapsed < _RATE_LIMIT_SECS:
                     wait = _RATE_LIMIT_SECS - elapsed
                     logger.info("Rate limiting: waiting %.0fs before next submission", wait)
-                    time.sleep(wait)
+                    # Sleep in 1s slices so a cancel doesn't wait out the full 30s.
+                    deadline = time.time() + wait
+                    while time.time() < deadline:
+                        if should_stop and should_stop():
+                            break
+                        time.sleep(min(1.0, max(0.0, deadline - time.time())))
+                    if should_stop and should_stop():
+                        logger.info("Apply cancelled")
+                        break
 
             page = context.new_page()
             try:

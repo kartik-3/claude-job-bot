@@ -4,6 +4,8 @@ profile/*
 !profile_templates/*.example.*
 outputs/
 db/*.sqlite
+db/*.sqlite-shm
+db/*.sqlite-wal
 .env
 sources*.yaml
 *.pdf
