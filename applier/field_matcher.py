@@ -6,17 +6,15 @@ Matching order:
 3. Claude-assisted semantic match (one API call per unknown field)
 """
 import logging
-import os
 import re
-import subprocess
+
+from llm import call_llm
 
 from .prompts import FIELD_MATCH_PROMPT, FIELD_MATCH_SYSTEM_PROMPT
 
 logger = logging.getLogger(__name__)
 
 UNKNOWN = "UNKNOWN"
-
-_MODEL = "claude-haiku-4-5-20251001"  # cheap model for field matching
 
 # Hand-coded aliases that cover the most common variations without a Claude call.
 _ALIASES: dict[str, str] = {
@@ -101,39 +99,8 @@ def _token_overlap(label: str, key: str) -> float:
 
 
 def _call_llm(system: str, user_msg: str) -> str | None:
-    """Call Claude. Uses Anthropic API if ANTHROPIC_API_KEY is set, otherwise falls
-    back to the `claude` CLI (already authenticated via Claude Code)."""
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        try:
-            from anthropic import Anthropic
-            client = Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
-            response = client.messages.create(
-                model=_MODEL,
-                max_tokens=32,
-                system=system,
-                messages=[{"role": "user", "content": user_msg}],
-            )
-            return response.content[0].text.strip()
-        except Exception as exc:
-            logger.warning("Anthropic API call failed: %s", exc)
-            return None
-
-    full_prompt = f"{system}\n\n---\n\n{user_msg}"
-    try:
-        result = subprocess.run(
-            ["claude", "-p", full_prompt],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        if result.returncode == 0:
-            return result.stdout.strip()
-        logger.warning("claude CLI non-zero exit: %s", result.stderr[:200])
-    except FileNotFoundError:
-        logger.error("No LLM available: set ANTHROPIC_API_KEY or install the claude CLI")
-    except subprocess.TimeoutExpired:
-        logger.error("claude CLI timed out")
-    return None
+    """Route to the provider configured for the "field_match" task (see llm.py)."""
+    return call_llm("field_match", system, user_msg, max_tokens=32)
 
 
 def _claude_match(label: str, input_type: str, required: bool, keys: list[str]) -> str:

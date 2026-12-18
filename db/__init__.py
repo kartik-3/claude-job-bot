@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     fit_score            INTEGER,
     status               TEXT NOT NULL DEFAULT 'new',
     evaluation_json      TEXT,
+    eval_provider        TEXT,
+    eval_model           TEXT,
     tailored_resume_path TEXT,
     cover_letter_path    TEXT,
     applied_at           TEXT,
@@ -60,6 +62,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE jobs ADD COLUMN cover_letter_path TEXT")
     if "screenshot_path" not in existing:
         conn.execute("ALTER TABLE jobs ADD COLUMN screenshot_path TEXT")
+    if "eval_provider" not in existing:
+        conn.execute("ALTER TABLE jobs ADD COLUMN eval_provider TEXT")
+    if "eval_model" not in existing:
+        conn.execute("ALTER TABLE jobs ADD COLUMN eval_model TEXT")
     if "date_added" not in existing:
         conn.execute("ALTER TABLE jobs ADD COLUMN date_added TEXT")
         # Backfill from discovered_at for existing rows
@@ -270,13 +276,18 @@ def update_job_evaluation(
     status: str,
     evaluation_json: str,
     notes: str | None = None,
+    eval_provider: str | None = None,
+    eval_model: str | None = None,
 ) -> None:
+    """Persist an evaluation. eval_provider/eval_model record which LLM produced it
+    (None for hard-gate rejections, which never reach an LLM)."""
     with get_connection() as conn:
         conn.execute(
             """
             UPDATE jobs
-            SET fit_score = ?, status = ?, evaluation_json = ?, notes = ?
+            SET fit_score = ?, status = ?, evaluation_json = ?, notes = ?,
+                eval_provider = ?, eval_model = ?
             WHERE id = ?
             """,
-            (fit_score, status, evaluation_json, notes, job_id),
+            (fit_score, status, evaluation_json, notes, eval_provider, eval_model, job_id),
         )
