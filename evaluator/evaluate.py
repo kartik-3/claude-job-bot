@@ -1,55 +1,26 @@
 import json
 import logging
-import os
-import subprocess
 from pathlib import Path
 
 import yaml
 from pydantic import BaseModel, ValidationError
+
+from llm import call_llm, resolve
 
 from .filters import hard_gate, keyword_matches
 from .prompts import EVALUATION_PROMPT, SYSTEM_PROMPT, TITLE_ONLY_EVALUATION_PROMPT
 
 logger = logging.getLogger(__name__)
 
-_MODEL = "claude-sonnet-4-5"
 
-
-def _call_llm(system: str, user_msg: str, max_tokens: int = 1024) -> str | None:
-    """Call Claude. Uses Anthropic API if ANTHROPIC_API_KEY is set, otherwise falls
-    back to the `claude` CLI (already authenticated via Claude Code)."""
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        try:
-            from anthropic import Anthropic
-            client = Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
-            response = client.messages.create(
-                model=_MODEL,
-                max_tokens=max_tokens,
-                system=system,
-                messages=[{"role": "user", "content": user_msg}],
-            )
-            return response.content[0].text
-        except Exception as exc:
-            logger.warning("Anthropic API call failed: %s", exc)
-            return None
-
-    # No API key — use the claude CLI (Claude Code's managed auth)
-    full_prompt = f"{system}\n\n---\n\n{user_msg}"
-    try:
-        result = subprocess.run(
-            ["claude", "-p", full_prompt],
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        if result.returncode == 0:
-            return result.stdout.strip()
-        logger.warning("claude CLI non-zero exit: %s", result.stderr[:200])
-    except FileNotFoundError:
-        logger.error("No LLM available: set ANTHROPIC_API_KEY or install the claude CLI")
-    except subprocess.TimeoutExpired:
-        logger.error("claude CLI timed out")
-    return None
+def _call_llm(
+    system: str,
+    user_msg: str,
+    max_tokens: int = 1024,
+    json_schema: dict | None = None,
+) -> str | None:
+    """Route to the provider configured for the "eval" task (see llm.py)."""
+    return call_llm("eval", system, user_msg, max_tokens=max_tokens, json_schema=json_schema)
 
 
 def _extract_json(text: str) -> str:
@@ -121,6 +92,9 @@ class EvaluationResult(BaseModel):
     reasoning: str
 
 
+_EVAL_SCHEMA = EvaluationResult.model_json_schema()
+
+
 # ---------------------------------------------------------------------------
 # Config loader
 # ---------------------------------------------------------------------------
@@ -150,7 +124,9 @@ def _call_claude(
     )
     for attempt in range(2):
         try:
-            raw = _call_llm(SYSTEM_PROMPT, user_msg, max_tokens=1024)
+            raw = _call_llm(
+                SYSTEM_PROMPT, user_msg, max_tokens=1024, json_schema=_EVAL_SCHEMA
+            )
             if raw is None:
                 raise RuntimeError("LLM returned no output")
             return EvaluationResult(**json.loads(_extract_json(raw)))
@@ -180,7 +156,9 @@ def _call_claude_title_only(
     )
     for attempt in range(2):
         try:
-            raw = _call_llm(SYSTEM_PROMPT, user_msg, max_tokens=1024)
+            raw = _call_llm(
+                SYSTEM_PROMPT, user_msg, max_tokens=1024, json_schema=_EVAL_SCHEMA
+            )
             if raw is None:
                 raise RuntimeError("LLM returned no output")
             return EvaluationResult(**json.loads(_extract_json(raw)))
@@ -223,6 +201,9 @@ def run_evaluation(
     if not jobs:
         logger.info("No new jobs to evaluate")
         return 0, 0, 0
+
+    eval_provider, eval_model = resolve("eval")
+    logger.info("Evaluating with provider=%s model=%s", eval_provider, eval_model)
 
     evaluated = should_apply_count = skipped_count = 0
 
@@ -270,6 +251,8 @@ def run_evaluation(
                 status="error",
                 evaluation_json=json.dumps({"error": "LLM parse failed after 2 attempts"}),
                 notes="LLM evaluation failed",
+                eval_provider=eval_provider,
+                eval_model=eval_model,
             )
             evaluated += 1
             continue
@@ -281,6 +264,8 @@ def run_evaluation(
             status=final_status,
             evaluation_json=result.model_dump_json(),
             notes=result.reasoning,
+            eval_provider=eval_provider,
+            eval_model=eval_model,
         )
         logger.info(
             "  score=%d should_apply=%s — %s",
