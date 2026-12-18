@@ -324,3 +324,26 @@ def test_preferences_defaults():
     del minimal["fit_score_threshold"]
     prefs = Preferences(**minimal)
     assert prefs.fit_score_threshold == 70
+
+
+def test_evaluation_passes_schema_and_parses(monkeypatch):
+    """The LLM call gets the EvaluationResult JSON schema; its JSON output is validated."""
+    from evaluator import evaluate
+
+    seen = {}
+
+    def fake_llm(system, user_msg, max_tokens=1024, json_schema=None):
+        seen["schema"] = json_schema
+        return json.dumps({
+            "fit_score": 80, "matched_requirements": [], "missing_requirements": [],
+            "strengths_for_role": [], "concerns": [], "should_apply": True, "reasoning": "ok",
+        })
+
+    monkeypatch.setattr(evaluate, "_call_llm", fake_llm)
+    prefs = Preferences(
+        target_roles=["Engineer"], locations=["India"], remote_ok=True,
+        seniority={"min": "mid", "max": "senior"}, salary={}, visa_sponsorship_needed=False,
+    )
+    result = evaluate._call_claude("resume", "jd", prefs)
+    assert result is not None and result.fit_score == 80
+    assert seen["schema"] == EvaluationResult.model_json_schema()

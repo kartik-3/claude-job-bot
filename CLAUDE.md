@@ -25,7 +25,7 @@ See PLAN.md for architecture. Read it at phase start only.
 - `profile/` is gitignored — never commit it
 - Never commit `.env`
 - Never log resume content, API keys, or field_answers values
-- Resume goes only to: Anthropic API, the specific ATS form being applied to
+- Resume goes only to: Anthropic API, a local model server on localhost (Ollama), the specific ATS form being applied to
 - No credential/cookie/session storage for any job site
 - CAPTCHA encountered → `status=needs_manual`, move on
 
@@ -38,7 +38,11 @@ See PLAN.md for architecture. Read it at phase start only.
 - Never estimate/guess on a required field
 
 ## LLM Calls
-- Default model: `claude-sonnet-4-5`
+- All LLM calls go through `llm.py` (never call Anthropic/Ollama directly from a module)
+- Provider is chosen per task via env (`EVAL_PROVIDER`, `FIELD_MATCH_PROVIDER`, `TAILOR_PROVIDER`, global `LLM_PROVIDER`); defaults: eval/field_match=`local` (Ollama `qwen3:8b`), tailor=`claude`
+- No silent local→Claude fallback; a failed local call returns None and the normal retry/skip logic applies
+- Default Claude model: `claude-sonnet-4-5`
+- Record `eval_provider`/`eval_model` in the DB for every LLM-scored job
 - Always request JSON; validate with Pydantic; retry once on parse fail; skip on second fail
 - Prompts in `prompts.py` per module, never inline strings
 - LLM sets `should_apply` in DB only; it never triggers submission directly

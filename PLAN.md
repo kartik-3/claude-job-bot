@@ -165,6 +165,8 @@ Returns normalized `Job` dicts with the schema above. `apply_url` is the direct 
 
 **Done when:** `python main.py evaluate` processes all `new` jobs, each ends up `should_apply` or `should_not_apply` with clear reasoning.
 
+**LLM provider routing (added after Phase 5):** all LLM calls go through `llm.py`, which picks a provider per task — `local` (Ollama, default for `eval` and `field_match`) or `claude` (default for `tailor`). Configure via `EVAL_PROVIDER` / `FIELD_MATCH_PROVIDER` / `TAILOR_PROVIDER` (global `LLM_PROVIDER`), local models via `LOCAL_MODEL_*`; see `.env.example`. No automatic local→Claude fallback. Each LLM-scored job records `eval_provider` / `eval_model` in the DB so scores from different models can be compared. The local evaluator uses JSON-schema-constrained decoding; Pydantic validation and retry-once still apply.
+
 ---
 
 ## Phase 3 — Resume Tailoring

@@ -82,3 +82,74 @@ class TestUpsertDedupe:
         row = conn.execute("SELECT status FROM jobs WHERE id = 'abc123'").fetchone()
         conn.close()
         assert row[0] == "should_apply"
+
+
+class TestEvalProvenance:
+    def test_new_db_has_eval_columns(self, tmp_db):
+        conn = sqlite3.connect(tmp_db)
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
+        conn.close()
+        assert {"eval_provider", "eval_model"} <= cols
+
+    def test_migrates_old_schema(self, tmp_path):
+        """A DB created before eval_provider/eval_model existed gains them, rows kept."""
+        db_path = tmp_path / "old.sqlite"
+        conn = sqlite3.connect(db_path)
+        conn.executescript(
+            """
+            CREATE TABLE jobs (
+                id TEXT PRIMARY KEY, company TEXT NOT NULL, title TEXT NOT NULL,
+                url TEXT NOT NULL, apply_url TEXT, ats TEXT NOT NULL, description TEXT,
+                location TEXT, remote INTEGER, posted_at TEXT, date_added TEXT,
+                discovered_at TEXT NOT NULL, fit_score INTEGER,
+                status TEXT NOT NULL DEFAULT 'new', evaluation_json TEXT,
+                tailored_resume_path TEXT, cover_letter_path TEXT, applied_at TEXT,
+                screenshot_path TEXT, notes TEXT,
+                CHECK (status IN ('new','evaluated','should_apply','should_not_apply',
+                    'tailored','applied','needs_manual','blocked','error',
+                    'needs_referral','asked_referral','applied_with_referral','reached_out'))
+            );
+            INSERT INTO jobs (id, company, title, url, ats, discovered_at, fit_score)
+            VALUES ('old1', 'Acme', 'Eng', 'https://x', 'greenhouse', '2026-01-01', 80);
+            """
+        )
+        conn.commit()
+        conn.close()
+        with patch("db.DB_PATH", db_path):
+            from db import init_db
+            init_db()
+        conn = sqlite3.connect(db_path)
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
+        row = conn.execute(
+            "SELECT fit_score, eval_provider, eval_model FROM jobs WHERE id='old1'"
+        ).fetchone()
+        conn.close()
+        assert {"eval_provider", "eval_model"} <= cols
+        assert row == (80, None, None)
+
+    def test_update_job_evaluation_round_trip(self, tmp_db):
+        with patch("db.DB_PATH", tmp_db):
+            from db import update_job_evaluation, upsert_job
+            upsert_job(_sample_job())
+            update_job_evaluation(
+                "abc123", 85, "should_apply", "{}",
+                eval_provider="local", eval_model="qwen3:8b",
+            )
+        conn = sqlite3.connect(tmp_db)
+        row = conn.execute(
+            "SELECT eval_provider, eval_model FROM jobs WHERE id='abc123'"
+        ).fetchone()
+        conn.close()
+        assert row == ("local", "qwen3:8b")
+
+    def test_update_job_evaluation_defaults_to_null(self, tmp_db):
+        with patch("db.DB_PATH", tmp_db):
+            from db import update_job_evaluation, upsert_job
+            upsert_job(_sample_job())
+            update_job_evaluation("abc123", None, "should_not_apply", "{}")
+        conn = sqlite3.connect(tmp_db)
+        row = conn.execute(
+            "SELECT eval_provider, eval_model FROM jobs WHERE id='abc123'"
+        ).fetchone()
+        conn.close()
+        assert row == (None, None)
