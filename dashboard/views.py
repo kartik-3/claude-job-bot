@@ -14,7 +14,8 @@ from db import STATUSES, get_connection
 
 _LIST_COLS = """
     id, company, title, status, fit_score, ats,
-    location, remote, posted_at, date_added, url, apply_url, notes, applied_at
+    location, remote, posted_at, date_added, url, apply_url, notes, applied_at,
+    eval_mode, eval_provider, eval_model
 """
 
 
@@ -74,6 +75,10 @@ class EvaluateBody(_Body):
     days: int | None = None
     locations: list[str] | None = None
     job_id: str | None = None
+
+
+class RegateBody(_Body):
+    apply: bool = False
 
 
 class TailorBody(_Body):
@@ -146,6 +151,22 @@ def task_evaluate(request: object) -> JsonResponse:
     return _start(
         "evaluate", params,
         lambda stop: pipeline.run_evaluate(should_stop=stop, **params),
+    )
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def task_regate(request: object) -> JsonResponse:
+    body = _parse(RegateBody, request)
+    if isinstance(body, JsonResponse):
+        return body
+    try:
+        pipeline.preflight_regate()
+    except pipeline.PipelineError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    return _start(
+        "regate", {"apply": body.apply},
+        lambda stop: pipeline.run_regate(apply=body.apply, should_stop=stop),
     )
 
 

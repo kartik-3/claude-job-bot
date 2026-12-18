@@ -152,6 +152,13 @@ python main.py apply --submit
 # Limit apply to one ATS platform
 python main.py apply --ats greenhouse
 
+# Re-apply your current location/seniority/role filters to jobs already in the DB
+# (dry run: lists what would change)
+python main.py regate
+
+# Mark the failing ones should_not_apply (backs up the DB to db/jobs.backup-*.sqlite first)
+python main.py regate --apply
+
 # Delete all jobs from the database (will prompt for confirmation)
 python main.py clear
 ```
@@ -192,6 +199,7 @@ python main.py report --status should_apply --output shortlist.csv
 
 # The CSV columns are:
 #   score     — fit score 0–100 (blank if rejected by hard gate before LLM scoring)
+#   eval_mode — jd (scored on the full description) or title_only (no JD available); blank if not LLM-scored
 #   status    — current pipeline status
 #   company   — company name
 #   title     — job title
@@ -205,7 +213,7 @@ After each run, check `outputs/manual_queue.md` for jobs that need manual attent
 
 ## Web dashboard
 
-A local React + Django dashboard for browsing jobs, filtering, updating status, and running the pipeline (`discover`, `evaluate`, `tailor`, `apply`, `status`, `report`, `clear`) without the CLI.
+A local React + Django dashboard for browsing jobs, filtering, updating status, and running the pipeline (`discover`, `evaluate`, `regate`, `tailor`, `apply`, `status`, `report`, `clear`) without the CLI.
 
 The dashboard has two tabs: **Jobs** (the table) and **Pipeline** (run commands and see results).
 
@@ -246,6 +254,7 @@ Open [http://localhost:5173](http://localhost:5173).
 |----------------|-------------|-------|
 | Discover | `discover [--company]` | Blank companies = all of `sources.yaml` |
 | Evaluate | `evaluate [--company --days --location --id]` | Needs `profile/preferences.yaml` and `profile/resume.md` |
+| Re-apply filters | `regate [--apply]` | **Preview** lists what would change; **Apply changes…** marks failing jobs `should_not_apply` after backing up the DB. Jobs you have tailored, applied to or moved into a referral stage are never touched |
 | Tailor | `tailor` | Runs **without** per-document review. The approve/reject step is not in the UI yet; use `python main.py tailor --review` for that |
 | Apply | `apply [--ats] [--submit]` | **Dry run** by default. "Submit for real…" needs you to type `SUBMIT` |
 | Status | `status --companies` | Counts per status, optional per-company breakdown |

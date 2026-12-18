@@ -274,6 +274,13 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     print(result.summary())
 
 
+def cmd_regate(args: argparse.Namespace) -> None:
+    from pipeline import run_regate
+
+    result = _run_or_exit(run_regate, apply=args.apply)
+    print(result.summary())
+
+
 def cmd_tailor(args: argparse.Namespace) -> None:
     from pipeline import run_tailor
 
@@ -314,12 +321,14 @@ def cmd_report(args: argparse.Namespace) -> None:
 
     # Terminal table
     W_SCORE  = 6
+    W_MODE   = 10
     W_STATUS = 16
     W_CO     = 20
     W_TITLE  = 40
 
     header = (
         f"{'Score':>{W_SCORE}}  "
+        f"{'Eval':<{W_MODE}}  "
         f"{'Status':<{W_STATUS}}  "
         f"{'Company':<{W_CO}}  "
         f"{'Title':<{W_TITLE}}  "
@@ -333,6 +342,7 @@ def cmd_report(args: argparse.Namespace) -> None:
         score_str = f"{score:>5}" if score != "" else "    -"
         print(
             f"{score_str}  "
+            f"{(row['eval_mode'].replace('_', ' ') or '-'):<{W_MODE}}  "
             f"{row['status'][:W_STATUS]:<{W_STATUS}}  "
             f"{row['company'][:W_CO]:<{W_CO}}  "
             f"{row['title'][:W_TITLE]:<{W_TITLE}}  "
@@ -431,6 +441,13 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate_p.add_argument("--id", default=None, metavar="JOB_ID",
                             help="Evaluate a single job by its ID (regardless of status)")
 
+    regate_p = sub.add_parser(
+        "regate",
+        help="Re-apply the current location/seniority filters to jobs already in the DB (dry run by default)",
+    )
+    regate_p.add_argument("--apply", action="store_true",
+                          help="Mark failing jobs should_not_apply (backs up the DB first)")
+
     tailor_p = sub.add_parser("tailor", help="Generate tailored resume PDFs for good-fit jobs")
     tailor_p.add_argument(
         "--review",
@@ -499,6 +516,7 @@ def main() -> None:
         "tailor": cmd_tailor,
         "apply": cmd_apply,
         "clear": cmd_clear,
+        "regate": cmd_regate,
         "serve": cmd_serve,
         "status": cmd_status,
         "report": cmd_report,

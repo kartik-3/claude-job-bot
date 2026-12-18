@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     evaluation_json      TEXT,
     eval_provider        TEXT,
     eval_model           TEXT,
+    eval_mode            TEXT,
     tailored_resume_path TEXT,
     cover_letter_path    TEXT,
     applied_at           TEXT,
@@ -55,6 +56,23 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
+def backup_db() -> Path:
+    """Copy the live database to a timestamped sibling file and return its path.
+
+    Uses SQLite's online backup API, so it is safe while other connections are open.
+    """
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    dest = DB_PATH.with_name(f"jobs.backup-{stamp}.sqlite")
+    src = get_connection()
+    dst = sqlite3.connect(dest)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    return dest
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
     """Incremental schema migrations — safe to run on every startup."""
     existing = {row[1] for row in conn.execute("PRAGMA table_info(jobs)")}
@@ -66,6 +84,21 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE jobs ADD COLUMN eval_provider TEXT")
     if "eval_model" not in existing:
         conn.execute("ALTER TABLE jobs ADD COLUMN eval_model TEXT")
+    if "eval_mode" not in existing:
+        conn.execute("ALTER TABLE jobs ADD COLUMN eval_mode TEXT")
+        # One-time backfill: stored mode is authoritative from here on, so later
+        # JD fetching can't relabel past title-only scores. LLM-scored rows
+        # (fit_score set) with no description were title-only; hard-gated rows stay NULL.
+        conn.execute(
+            """
+            UPDATE jobs
+            SET eval_mode = CASE
+                WHEN description IS NULL OR TRIM(description) = '' THEN 'title_only'
+                ELSE 'jd'
+            END
+            WHERE fit_score IS NOT NULL
+            """
+        )
     if "date_added" not in existing:
         conn.execute("ALTER TABLE jobs ADD COLUMN date_added TEXT")
         # Backfill from discovered_at for existing rows
@@ -156,7 +189,7 @@ def get_evaluated_jobs(status_filter: str | None = None) -> list[dict]:
         if status_filter:
             rows = conn.execute(
                 """
-                SELECT company, title, status, fit_score, url, apply_url, notes
+                SELECT company, title, status, fit_score, url, apply_url, notes, eval_mode
                 FROM jobs
                 WHERE status = ?
                 ORDER BY fit_score DESC, company, title
@@ -166,7 +199,7 @@ def get_evaluated_jobs(status_filter: str | None = None) -> list[dict]:
         else:
             rows = conn.execute(
                 """
-                SELECT company, title, status, fit_score, url, apply_url, notes
+                SELECT company, title, status, fit_score, url, apply_url, notes, eval_mode
                 FROM jobs
                 WHERE status != 'new'
                 ORDER BY fit_score DESC, company, title
@@ -278,16 +311,18 @@ def update_job_evaluation(
     notes: str | None = None,
     eval_provider: str | None = None,
     eval_model: str | None = None,
+    eval_mode: str | None = None,
 ) -> None:
-    """Persist an evaluation. eval_provider/eval_model record which LLM produced it
-    (None for hard-gate rejections, which never reach an LLM)."""
+    """Persist an evaluation. eval_provider/eval_model record which LLM produced it and
+    eval_mode ("jd" or "title_only") what it was given. All None for hard-gate
+    rejections, which never reach an LLM."""
     with get_connection() as conn:
         conn.execute(
             """
             UPDATE jobs
             SET fit_score = ?, status = ?, evaluation_json = ?, notes = ?,
-                eval_provider = ?, eval_model = ?
+                eval_provider = ?, eval_model = ?, eval_mode = ?
             WHERE id = ?
             """,
-            (fit_score, status, evaluation_json, notes, eval_provider, eval_model, job_id),
+            (fit_score, status, evaluation_json, notes, eval_provider, eval_model, eval_mode, job_id),
         )

@@ -98,6 +98,7 @@ export default function Pipeline({ onToast, onTaskFinished }) {
       <div className="cards">
         <DiscoverCard busy={busy} onRun={b => start('discover', b)} />
         <EvaluateCard busy={busy} onRun={b => start('evaluate', b)} />
+        <RegateCard busy={busy} onRun={apply => start('regate', { apply })} />
         <TailorCard busy={busy} onRun={() => start('tailor', {})} />
         <ApplyCard busy={busy} onDryRun={ats => start('apply', { ats })} onLive={ats => setPendingApply({ ats })} />
       </div>
@@ -156,6 +157,25 @@ function EvaluateCard({ busy, onRun }) {
       <label>Locations <input placeholder="comma-separated" value={f.locations} onChange={set('locations')} /></label>
       <label>Single job ID <input value={f.job_id} onChange={set('job_id')} /></label>
       <button className="btn btn-primary" disabled={busy} onClick={run}>Run evaluate</button>
+    </Card>
+  )
+}
+
+function RegateCard({ busy, onRun }) {
+  function apply() {
+    const ok = window.confirm(
+      'Mark every job that fails your current filters as should_not_apply?\n\n' +
+      'The database is backed up first. Jobs you have tailored or applied to are never touched. ' +
+      'Run Preview first to see what would change.'
+    )
+    if (ok) onRun(true)
+  }
+  return (
+    <Card title="Re-apply filters" desc="Re-check jobs already in the database against your current location, seniority and role filters. Preview lists what would change; Apply marks them should_not_apply after backing up the database.">
+      <div className="row">
+        <button className="btn btn-primary" disabled={busy} onClick={() => onRun(false)}>Preview</button>
+        <button className="btn btn-danger" disabled={busy} onClick={apply}>Apply changes…</button>
+      </div>
     </Card>
   )
 }

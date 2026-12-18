@@ -14,6 +14,7 @@ function applyMulti(val, filter) {
 
 const ALL_COLS = [
   { key: 'score',    label: 'Score' },
+  { key: 'eval',     label: 'Eval' },
   { key: 'status',   label: 'Status' },
   { key: 'company',  label: 'Company' },
   { key: 'title',    label: 'Title' },
@@ -24,13 +25,19 @@ const ALL_COLS = [
   { key: 'links',    label: 'Links' },
   { key: 'id',       label: 'ID' },
 ]
+// How a job was scored: with the full JD, or from title + company only (weaker signal).
+const EVAL_LABELS = { jd: 'JD', title_only: 'Title only' }
+const EVAL_NONE = 'Not LLM-scored'
+const EVAL_OPTIONS = [EVAL_LABELS.jd, EVAL_LABELS.title_only, EVAL_NONE]
+const evalLabel = mode => EVAL_LABELS[mode] || EVAL_NONE
+
 const DEFAULT_VISIBLE = new Set(ALL_COLS.map(c => c.key))
 
 export default function App() {
   const [jobs, setJobs] = useState([])
   const [loading, setLoading] = useState(true)
   const [colFilters, setColFilters] = useState({
-    title: '', company: MULTI(), status: MULTI(), ats: MULTI(), location: '', date_added: '',
+    title: '', company: MULTI(), status: MULTI(), ats: MULTI(), evalMode: MULTI(), location: '', date_added: '',
   })
   const [sort, setSort] = useState({ col: 'fit_score', dir: 'desc' })
   const [page, setPage] = useState(0)
@@ -52,11 +59,12 @@ export default function App() {
   const statusList = useMemo(() => [...new Set(jobs.map(j => j.status))].sort(), [jobs])
 
   const filtered = useMemo(() => {
-    const { title, company, status, ats, location, date_added } = colFilters
+    const { title, company, status, ats, evalMode, location, date_added } = colFilters
     return jobs.filter(j => {
       if (!applyMulti(j.status,  status))  return false
       if (!applyMulti(j.company, company)) return false
       if (!applyMulti(j.ats,     ats))     return false
+      if (!applyMulti(evalLabel(j.eval_mode), evalMode)) return false
       if (title      && !j.title.toLowerCase().includes(title.toLowerCase()))                   return false
       if (location   && !(j.location || '').toLowerCase().includes(location.toLowerCase()))     return false
       if (date_added && !(j.date_added || '').slice(0, 10).includes(date_added))                return false
@@ -96,7 +104,7 @@ export default function App() {
   }, [])
 
   const clearFilters = useCallback(() => {
-    setColFilters({ title: '', company: MULTI(), status: MULTI(), ats: MULTI(), location: '', date_added: '' })
+    setColFilters({ title: '', company: MULTI(), status: MULTI(), ats: MULTI(), evalMode: MULTI(), location: '', date_added: '' })
   }, [])
 
   const updateStatus = useCallback(async (id, newStatus) => {
@@ -129,7 +137,8 @@ export default function App() {
   }, [filtered])
 
   const hasFilters = colFilters.title || colFilters.location || colFilters.date_added ||
-    colFilters.company.values.length || colFilters.status.values.length || colFilters.ats.values.length
+    colFilters.company.values.length || colFilters.status.values.length || colFilters.ats.values.length ||
+    colFilters.evalMode.values.length
 
   let toastTimer
   function showToast(msg, error = false) {
@@ -173,6 +182,9 @@ export default function App() {
               <thead>
                 <tr>
                   {vis('score')    && <ColHeader label="Score"    col="fit_score"  sort={sort} onSort={toggleSort} />}
+                  {vis('eval')     && <ColHeader label="Eval"     col="eval_mode"  sort={sort} onSort={toggleSort}
+                    filterValue={colFilters.evalMode} onFilter={v => setColFilter('evalMode', v)}
+                    filterType="multi" options={EVAL_OPTIONS} />}
                   {vis('status')   && <ColHeader label="Status"   col="status"     sort={sort} onSort={toggleSort}
                     filterValue={colFilters.status}   onFilter={v => setColFilter('status', v)}
                     filterType="multi" options={statusList} />}
@@ -202,6 +214,7 @@ export default function App() {
                 ) : paginated.map(job => (
                   <tr key={job.id}>
                     {vis('score') && <td><ScoreBadge score={job.fit_score} /></td>}
+                    {vis('eval') && <td><EvalBadge job={job} /></td>}
                     {vis('status') && (
                       <td>
                         <select
@@ -387,6 +400,18 @@ function MultiSelectDropdown({ options, filter, onChange }) {
         </div>
       )}
     </div>
+  )
+}
+
+function EvalBadge({ job }) {
+  const mode = job.eval_mode
+  if (!mode) return <span className="eval eval-none">—</span>
+  const model = [job.eval_provider, job.eval_model].filter(Boolean).join(' · ')
+  const what = mode === 'jd' ? 'Scored on the full job description' : 'No JD available: scored from title and company only (weaker signal)'
+  return (
+    <span className={`eval eval-${mode}`} title={model ? `${what}\nModel: ${model}` : what}>
+      {evalLabel(mode)}
+    </span>
   )
 }
 
